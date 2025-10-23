@@ -1,0 +1,5 @@
+.venv
+.idea
+/benchmark_results
+/comparison_results
+/comparison_results_intraday
