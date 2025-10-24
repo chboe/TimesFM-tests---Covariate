@@ -16,29 +16,7 @@ import warnings
 warnings.filterwarnings('ignore')
 
 # Import your config
-import benchmark_config as cfg
-
-# --------------------------------
-# Forecast Scenario Configuration
-# --------------------------------
-FORECAST_SCENARIOS = [
-    {
-        "name": "midnight_forecast",
-        "description": "Forecast next 24 hours starting from 00:00 (no same-day data)",
-        "update_hour": 0,  # When we make the forecast
-        "forecast_start_offset": 0,  # Forecast starts 0 hours after update
-        "forecast_horizon": 24,
-        "use_intraday_data": False,
-    },
-    {
-        "name": "noon_forecast",
-        "description": "Forecast next 24 hours starting from 12:00 (with morning data)",
-        "update_hour": 12,  # When we make the forecast (noon)
-        "forecast_start_offset": 0,  # Forecast starts immediately (12:00 same day)
-        "forecast_horizon": 24,  # Full 24 hours ahead
-        "use_intraday_data": True,
-    },
-]
+import config as cfg
 
 
 # --------------------------------
@@ -47,6 +25,7 @@ FORECAST_SCENARIOS = [
 @dataclass
 class ModelConfig:
     model_type: str  # "timesfm" or "sarimax"
+    data_path: str
     context_hours: int
     covariates: List[str]
     prediction_date: str
@@ -65,20 +44,21 @@ class ModelConfig:
         cov_str = "_".join(self.covariates) if self.covariates else "nocov"
         if self.model_type == "sarimax":
             order_str = f"_{self.sarimax_order}_{self.sarimax_seasonal_order}"
-            return f"SARIMAX_{self.forecast_scenario}_ctx{self.context_hours}_date{self.prediction_date}_{cov_str}{order_str}"
+            return f"SARIMAX_{self.forecast_scenario}_data{self.data_path}_ctx{self.context_hours}_date{self.prediction_date}_{cov_str}{order_str}"
         else:
-            return f"TimesFM_{self.forecast_scenario}_ctx{self.context_hours}_date{self.prediction_date}_{cov_str}"
+            return f"TimesFM_{self.forecast_scenario}_data{self.data_path}_ctx{self.context_hours}_date{self.prediction_date}_{cov_str}"
 
     def get_short_name(self) -> str:
         """Generate human-readable name"""
         cov_count = len(self.covariates)
         cov_str = f"{cov_count}cov" if cov_count > 0 else "nocov"
-        return f"{self.model_type}_{self.forecast_scenario}_{self.context_hours}h_{cov_str}_{self.prediction_date}"
+        return f"{self.model_type}_{self.data_path}_{self.forecast_scenario}_{self.context_hours}h_{cov_str}_{self.prediction_date}"
 
 
 @dataclass
 class ForecastMetrics:
     config_id: str
+    data_path: str
     model_type: str
     forecast_scenario: str
     update_hour: int  # When forecast was made
@@ -246,12 +226,16 @@ def calculate_metrics(forecast: np.ndarray, actual: np.ndarray) -> Dict[str, Any
 # --------------------------------
 def run_timesfm_forecast(
         config: ModelConfig,
-        s: pd.Series,
-        df: pd.DataFrame,
-        ts: pd.DatetimeIndex,
         model=None
 ) -> Tuple[ForecastMetrics, Any]:
     """Run TimesFM forecast with intraday support - always forecasts 24 hours ahead"""
+    # Load data
+    df, s = load_and_prepare_data(config.data_path)
+    ts = s.index
+
+    print(f"Data loaded: {len(s)} hourly observations")
+    print(f"Date range: {s.index[0]} to {s.index[-1]}\n")
+
     start_time = time.time()
 
     # Define time windows based on scenario
@@ -370,6 +354,7 @@ def run_timesfm_forecast(
     metrics = ForecastMetrics(
         config_id=config.get_id(),
         model_type="TimesFM",
+        data_path=config.data_path,
         forecast_scenario=config.forecast_scenario,
         update_hour=config.update_hour,
         forecast_start_hour=forecast_start_time.hour,
@@ -388,12 +373,16 @@ def run_timesfm_forecast(
 
 
 def run_sarimax_forecast(
-        config: ModelConfig,
-        s: pd.Series,
-        df: pd.DataFrame,
-        ts: pd.DatetimeIndex,
+        config: ModelConfig
 ) -> ForecastMetrics:
     """Run SARIMAX forecast with intraday support - always forecasts 24 hours ahead"""
+    # Load data
+    df, s = load_and_prepare_data(config.data_path)
+    ts = s.index
+
+    print(f"Data loaded: {len(s)} hourly observations")
+    print(f"Date range: {s.index[0]} to {s.index[-1]}\n")
+
     start_time = time.time()
 
     # Define time windows based on scenario
@@ -505,6 +494,7 @@ def run_sarimax_forecast(
     metrics = ForecastMetrics(
         config_id=config.get_id(),
         model_type="SARIMAX",
+        data_path=config.data_path,
         forecast_scenario=config.forecast_scenario,
         update_hour=config.update_hour,
         forecast_start_hour=forecast_start_time.hour,
@@ -538,6 +528,7 @@ def generate_comparison_report(all_metrics: List[ForecastMetrics], results_dir: 
     for m in all_metrics:
         summary_data.append({
             "Model": m.model_type,
+            "Data Path": m.data_path,
             "Scenario": m.forecast_scenario,
             "Update Hour": m.update_hour,
             "Forecast Start Hour": m.forecast_start_hour,
@@ -624,6 +615,7 @@ def save_individual_forecast(metrics: ForecastMetrics, results_dir: Path):
 
     forecast_df = pd.DataFrame({
         "timestamp": pred_index,
+        "data_path": metrics.data_path,
         "hour_of_day": [t.hour for t in pred_index],
         "forecast_hour": range(1, metrics.horizon_hours + 1),
         "forecast": metrics.forecast_values,
@@ -646,33 +638,26 @@ def main():
     print(f"{'=' * 60}\n")
 
     # Create results directory
-    results_dir = Path("comparison_results_intraday")
+    results_dir = Path("results")
     results_dir.mkdir(exist_ok=True)
-
-    # Load data
-    df, s = load_and_prepare_data(cfg.CSV_PATH)
-    ts = s.index
-
-    print(f"Data loaded: {len(s)} hourly observations")
-    print(f"Date range: {s.index[0]} to {s.index[-1]}\n")
 
     # Generate configurations
     configs = []
 
-
-
     # Generate configs for each scenario
-    for scenario in FORECAST_SCENARIOS:
+    for scenario in cfg.FORECAST_SCENARIOS:
         print(f"\nScenario: {scenario['name']} - {scenario['description']}")
 
         # TimesFM configs
-        for context_hours, covariates, pred_date in itertools.product(
+        for context_hours, covariates, pred_date, data_path in itertools.product(
                 cfg.CONTEXT_HOURS_OPTIONS,
                 cfg.COVARIATE_SETS,
-                cfg.PREDICTION_DATES
+                cfg.PREDICTION_DATES,
+                cfg.DATA_PATHS
         ):
             configs.append(ModelConfig(
                 model_type="timesfm",
+                data_path=data_path,
                 context_hours=context_hours,
                 covariates=covariates,
                 prediction_date=pred_date,
@@ -684,14 +669,16 @@ def main():
             ))
 
         # SARIMAX configs
-        for context_hours, covariates, pred_date, (order, seasonal_order) in itertools.product(
+        for context_hours, covariates, pred_date, (order, seasonal_order), data_path in itertools.product(
                 cfg.CONTEXT_HOURS_OPTIONS,
                 cfg.COVARIATE_SETS,
                 cfg.PREDICTION_DATES,
-                cfg.SARIMAX_ORDERS
+                cfg.SARIMAX_ORDERS,
+                cfg.DATA_PATHS
         ):
             configs.append(ModelConfig(
                 model_type="sarimax",
+                data_path=data_path,
                 context_hours=context_hours,
                 covariates=covariates,
                 prediction_date=pred_date,
@@ -722,9 +709,9 @@ def main():
 
         try:
             if config.model_type == "timesfm":
-                metrics, timesfm_model = run_timesfm_forecast(config, s, df, ts, timesfm_model)
+                metrics, timesfm_model = run_timesfm_forecast(config, timesfm_model)
             else:
-                metrics = run_sarimax_forecast(config, s, df, ts)
+                metrics = run_sarimax_forecast(config)
 
             all_metrics.append(metrics)
             save_individual_forecast(metrics, results_dir)

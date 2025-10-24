@@ -4,7 +4,10 @@ import datetime
 import random
 
 # Data paths
-CSV_PATH = "raw_data_2.csv"
+DATA_PATHS = [
+    "raw_data.csv",
+    #"raw_data_2.csv"
+]
 TS_COL = "timestamp"
 VAL_COL = "pv"
 TZ = "UTC"
@@ -33,10 +36,10 @@ COVARIATE_SETS = [
     #["dni", "dhi", "ghi"],
 
     # Temperature and solar
-    #["temp_c", "dni", "dhi", "ghi"],
+    ["temp_c", "dni", "dhi", "ghi"],
 
     # Temperature and solar and PV-lib
-    ["temp_c", "cloud", "dni", "dhi", "ghi", "pv_lib_prediction"],
+    #["temp_c", "cloud", "dni", "dhi", "ghi", "pv_lib_prediction"],
 
     # All available covariates
     #["temp_c","wind_kph","feelslike_c","precip_mm","cloud","humidity","chance_of_rain","chance_of_snow","uv","short_rad","diff_rad","hour","day_of_week","month","weekend","dni","dhi","ghi","pv_lib_prediction"],
@@ -49,7 +52,7 @@ start_date = datetime.date(2025,7,3)
 end_date = datetime.date(2025,10,10)
 current_date = start_date
 while current_date <= end_date:
-    if random.random() < 0.10:
+    if random.random() <= 1:
         PREDICTION_DATES.append(current_date.strftime("%Y-%m-%d"))
     current_date += datetime.timedelta(days=1)
 
@@ -69,7 +72,7 @@ GENERATE_PLOTS = False  # Set to True to generate visualization plots
 
 # SARIMAX orders
 SARIMAX_ORDERS = [
-    ((1, 0, 1), (1, 0, 1, 24)),
+    ((2, 0, 0), (1, 0, 1, 24)),
     #((2, 1, 2), (1, 1, 1, 24)),
 ]
 
